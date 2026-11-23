@@ -1,34 +1,21 @@
-
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatEther } from "viem";
 
-type TipEvent = {
-  id: string;
-  sender: string;
-  amount: bigint;
-  message: string;
-  blockNumber: bigint;
-  transactionHash: string;
-  logIndex: number;
-};
+import { TIPJAR_ADDRESS } from "@/lib/contracts";
 
-type TipHistoryApiEvent = {
+type Tip = {
   id: string;
   sender: string;
   amount: string;
   message: string;
-  blockNumber: string;
-  transactionHash: string;
-  logIndex: number;
+  timestamp: string;
 };
 
 type TipHistoryResponse = {
-  events?: TipHistoryApiEvent[];
-  nextToBlock?: string | null;
-  hasMore?: boolean;
-  warning?: string;
+  tips?: Tip[];
+  nextCursor?: string | null;
   error?: string;
 };
 
@@ -38,170 +25,60 @@ function shortenAddress(address: string) {
   return `${address.slice(0, 6)}...${address.slice(-4)}`;
 }
 
-function convertEvents(events: TipHistoryApiEvent[]): TipEvent[] {
-  return events.map((event) => ({
-    ...event,
-    amount: BigInt(event.amount),
-    blockNumber: BigInt(event.blockNumber),
-  }));
-}
+async function fetchTipHistory(cursor: string | null) {
+  const params = new URLSearchParams({ limit: String(PAGE_SIZE) });
+  if (cursor !== null) params.set("before", cursor);
 
-function mergeEvents(
-  existing: TipEvent[],
-  incoming: TipEvent[],
-): TipEvent[] {
-  const eventMap = new Map<string, TipEvent>();
-
-  for (const event of existing) {
-    eventMap.set(event.id, event);
-  }
-
-  for (const event of incoming) {
-    eventMap.set(event.id, event);
-  }
-
-  return Array.from(eventMap.values()).sort((a, b) => {
-    if (a.blockNumber > b.blockNumber) return -1;
-    if (a.blockNumber < b.blockNumber) return 1;
-
-    return b.logIndex - a.logIndex;
-  });
-}
-
-async function fetchTipHistory(
-  toBlock?: string | null,
-): Promise<TipHistoryResponse> {
-  const params = new URLSearchParams({
-    limit: String(PAGE_SIZE),
+  const response = await fetch(`/api/tip-history?${params.toString()}`, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
   });
 
-  if (toBlock !== undefined && toBlock !== null) {
-    params.set("toBlock", toBlock);
+  const payload: TipHistoryResponse = await response.json().catch(() => ({}));
+  if (!response.ok || !Array.isArray(payload.tips)) {
+    throw new Error(payload.error ?? "Unable to load tip history. Please try again.");
   }
 
-  const response = await fetch(
-    `/api/tip-history?${params.toString()}`,
-    {
-      cache: "no-store",
-    },
-  );
-
-  const payload: TipHistoryResponse = await response
-    .json()
-    .catch(() => ({}));
-
-  if (!response.ok) {
-    throw new Error(
-      payload.error ??
-        `Tip history request failed (${response.status}).`,
-    );
-  }
-
-  return payload;
+  return { tips: payload.tips, nextCursor: payload.nextCursor ?? null };
 }
 
 export default function TipHistory() {
-  const [events, setEvents] = useState<TipEvent[]>([]);
+  const [tips, setTips] = useState<Tip[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const [hasMore, setHasMore] = useState(false);
-  const [nextToBlock, setNextToBlock] = useState<string | null>(
-    null,
-  );
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const [warning, setWarning] = useState("");
-
   const isLoadingRef = useRef(false);
 
-  const loadInitialHistory = useCallback(async () => {
+  const loadHistory = useCallback(async (cursor: string | null = null) => {
     if (isLoadingRef.current) return;
 
     isLoadingRef.current = true;
-    setIsLoading(true);
+    const setPending = cursor === null ? setIsLoading : setIsLoadingMore;
+    setPending(true);
     setError("");
-    setWarning("");
 
     try {
-      const response = await fetchTipHistory();
-
-      const fetchedEvents = convertEvents(
-        response.events ?? [],
-      );
-
-      setEvents(fetchedEvents);
-      setNextToBlock(response.nextToBlock ?? null);
-      setHasMore(Boolean(response.hasMore));
-      setWarning(response.warning ?? "");
-    } catch (err) {
-      console.error("Failed to load Tip History:", err);
-
+      const page = await fetchTipHistory(cursor);
+      setTips((previous) => cursor === null ? page.tips : [...previous, ...page.tips]);
+      setNextCursor(page.nextCursor);
+    } catch (error) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to load Tip History.",
+        error instanceof Error && error.name === "Error"
+          ? error.message
+          : "Unable to load tip history. Please try again.",
       );
     } finally {
       isLoadingRef.current = false;
-      setIsLoading(false);
+      setPending(false);
     }
   }, []);
 
-  const loadMoreHistory = useCallback(async () => {
-    if (
-      isLoadingRef.current ||
-      !hasMore ||
-      nextToBlock === null
-    ) {
-      return;
-    }
-
-    isLoadingRef.current = true;
-    setIsLoadingMore(true);
-    setError("");
-    setWarning("");
-
-    try {
-      const response = await fetchTipHistory(nextToBlock);
-
-      const fetchedEvents = convertEvents(
-        response.events ?? [],
-      );
-
-      setEvents((previous) =>
-        mergeEvents(previous, fetchedEvents),
-      );
-
-      setNextToBlock(response.nextToBlock ?? null);
-      setHasMore(Boolean(response.hasMore));
-      setWarning(response.warning ?? "");
-    } catch (err) {
-      console.error("Failed to load more tips:", err);
-
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to load more tips.",
-      );
-    } finally {
-      isLoadingRef.current = false;
-      setIsLoadingMore(false);
-    }
-  }, [hasMore, nextToBlock]);
-
-  const refreshHistory = useCallback(() => {
-    setEvents([]);
-    setNextToBlock(null);
-    setHasMore(false);
-    void loadInitialHistory();
-  }, [loadInitialHistory]);
-
   useEffect(() => {
-    const timeoutId = window.setTimeout(() => {
-      void loadInitialHistory();
-    }, 0);
-
+    const timeoutId = window.setTimeout(() => void loadHistory(), 0);
     return () => window.clearTimeout(timeoutId);
-  }, [loadInitialHistory]);
+  }, [loadHistory]);
+
 
   return (
     <section className="history-section">
@@ -217,7 +94,7 @@ export default function TipHistory() {
         <button
           type="button"
           className="refresh-button"
-          onClick={refreshHistory}
+          onClick={() => void loadHistory()}
           disabled={isLoading || isLoadingMore}
           aria-label="Refresh tip history"
           title="Refresh tip history"
@@ -240,95 +117,91 @@ export default function TipHistory() {
         </div>
       )}
 
-      {!isLoading && error && events.length === 0 && (
+      {!isLoading && error && tips.length === 0 && (
         <div className="state-card error-card">
           {error}
           <button
             type="button"
             className="retry-button"
-            onClick={() => void loadInitialHistory()}
+            onClick={() => void loadHistory()}
           >
             Try again
           </button>
         </div>
       )}
 
-      {!isLoading && events.length === 0 && !error && (
+      {!isLoading && tips.length === 0 && !error && (
         <div className="state-card">
-          {warning || "No tips have been recorded yet."}
+          No tips have been recorded yet.
         </div>
       )}
 
-      {events.length > 0 && (
+      {tips.length > 0 && (
         <>
           <div className="event-list">
-            {events.map((event) => (
-              <article className="event-card" key={event.id}>
+            {tips.map((tip) => (
+              <article className="event-card" key={tip.id}>
                 <div className="event-top">
                   <div className="sender-info">
                     <span className="label">SENDER</span>
 
                     <a
-                      href={`https://sepolia.etherscan.io/address/${event.sender}`}
+                      href={`https://sepolia.etherscan.io/address/${tip.sender}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="address"
                     >
-                      {shortenAddress(event.sender)}
+                      {shortenAddress(tip.sender)}
                     </a>
                   </div>
 
                   <div className="amount">
-                    {formatEther(event.amount)} ETH
+                    {formatEther(BigInt(tip.amount))} ETH
                   </div>
                 </div>
 
                 <div className="message">
                   <span className="label">MESSAGE</span>
                   <p>
-                    {event.message || "No message provided."}
+                    {tip.message || "No message provided."}
                   </p>
                 </div>
 
                 <div className="event-footer">
-                  <span>
-                    Block #{event.blockNumber.toString()}
-                  </span>
+                  <time>
+                    {new Date(Number(tip.timestamp) * 1000).toLocaleString()}
+                  </time>
 
                   <a
-                    href={`https://sepolia.etherscan.io/tx/${event.transactionHash}`}
+                    href={`https://sepolia.etherscan.io/address/${TIPJAR_ADDRESS}`}
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    View transaction ↗
+                    View contract
                   </a>
                 </div>
               </article>
             ))}
           </div>
 
-          {warning && (
-            <p className="warning-text">{warning}</p>
-          )}
-
           {error && (
             <p className="error-text">{error}</p>
           )}
 
-          {hasMore && (
+          {nextCursor !== null && (
             <div className="load-more-container">
               <button
                 type="button"
                 className="load-more-button"
-                onClick={() => void loadMoreHistory()}
-                disabled={isLoadingMore}
+                onClick={() => void loadHistory(nextCursor)}
+                disabled={isLoading || isLoadingMore}
               >
                 {isLoadingMore ? "Loading..." : "Load More"}
               </button>
             </div>
           )}
 
-          {!hasMore && !warning && !error && (
+          {nextCursor === null && !isLoading && !error && (
             <p className="end-message">
               You&apos;ve reached the beginning of Tip History.
             </p>
@@ -616,16 +489,11 @@ export default function TipHistory() {
           text-align: center;
         }
 
-        .warning-text,
         .error-text {
           margin: 14px 0 0;
           font-size: 11px;
           line-height: 1.6;
           text-align: center;
-        }
-
-        .warning-text {
-          color: #c1beb5;
         }
 
         .error-text {

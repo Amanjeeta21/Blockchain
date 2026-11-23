@@ -84,12 +84,10 @@ Tip history includes:
 - Sender wallet address.
 - Tip amount.
 - Optional message.
-- Block number.
-- Transaction hash.
-- Transaction status.
-- Sepolia Etherscan reference.
+- Tip timestamp.
+- Sender and contract links on Sepolia Etherscan.
 
-Blockchain events are retrieved through Viem contract event functionality.
+The history API reads the TipJar contract's stored tips through Viem and displays them newest first. It uses `SEPOLIA_RPC_URL` when set and falls back to `NEXT_PUBLIC_RPC_URL`.
 
 ### 5. ERC-20 Token Integration
 
@@ -262,7 +260,6 @@ NEXT_PUBLIC_WC_PROJECT_ID=YOUR_REOWN_PROJECT_ID
 NEXT_PUBLIC_RPC_URL=https://ethereum-sepolia-rpc.publicnode.com
 NEXT_PUBLIC_TIPJAR_ADDRESS=YOUR_TIPJAR_CONTRACT_ADDRESS
 NEXT_PUBLIC_TOKEN_ADDRESS=YOUR_QUANTEK_TOKEN_CONTRACT_ADDRESS
-NEXT_PUBLIC_TIPJAR_DEPLOYMENT_BLOCK=YOUR_DEPLOYMENT_BLOCK
 ```
 
 Never place private keys or secret credentials in variables prefixed with `NEXT_PUBLIC_`.
@@ -402,7 +399,6 @@ NEXT_PUBLIC_WC_PROJECT_ID
 NEXT_PUBLIC_RPC_URL
 NEXT_PUBLIC_TIPJAR_ADDRESS
 NEXT_PUBLIC_TOKEN_ADDRESS
-NEXT_PUBLIC_TIPJAR_DEPLOYMENT_BLOCK
 ```
 
 Private wallet credentials must never be exposed through browser-accessible environment variables.
